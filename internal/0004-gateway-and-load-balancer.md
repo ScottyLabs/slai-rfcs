@@ -3,7 +3,7 @@
 - **Status:** Draft
 - **Author(s):** Mofan Yu, Benson Chou
 - **Created:** 2026-10-24
-- **Updated:** 2026-10-31
+- **Updated:** 2026-11-14
 - **Affects:** Clients of apps such as `cmu-gpt` and `cmu-agent`
 
 ## Overview
@@ -59,10 +59,10 @@ Content-Type: application/json
 
 ### Load balancer
 
-The gateway will distribute requests across two `sl-chat` endpoints and three `sl-code` endpoints (RFC 0003). The dev slice is exclusive to development testing.
+The gateway will distribute requests across two `sl-chat` endpoints and two `sl-code` endpoints (RFC 0003). The dev slice is exclusive to development testing.
 
 - For both pools, start with LiteLLM’s built-in `least-busy` strategy, which uses its observed in-flight requests. Set `router_settings.optional_pre_call_checks` to `["session_affinity"]` so later turns in a conversation return to the endpoint chosen for its first turn, improving the chance of reusing a worker’s cached prompt. 
-- Limit each `sl-code` endpoint to 4 parallel requests and each production `sl-chat` endpoint to 16 (RFC 0003).
+- Limit each `sl-code` endpoint to 4 parallel requests(but consider more parallel requests for the larger-context worker) and each production `sl-chat` endpoint to 16 (RFC 0003).
 - Benchmark other [LiteLLM routing strategies](https://docs.litellm.ai/docs/routing) and revisit this choice if the results justify it.
 - For retryable endpoint errors, try another available endpoint in the same pool.
 
@@ -99,7 +99,7 @@ LiteLLM records usage and permissions; the monitoring stack collects operational
 
 ### 3080 allocation
 
-If sustained light-app demand, such as Bark release, overwhelms the 2080 slices, we may temporarily assign one 3080 to `sl-chat`. This requires draining its `sl-code` worker, starting the correct chat model, and updating LiteLLM's configuration.
+If sustained light-app demand, such as Bark release, overwhelms the 2080 slices, we may temporarily assign the 3rd 3080 to `sl-chat`. This requires draining its `sl-code` worker, starting the correct chat model, and updating LiteLLM's configuration.
 
 ## Alternatives Considered
 
