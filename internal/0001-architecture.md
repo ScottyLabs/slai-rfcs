@@ -3,7 +3,7 @@
 - **Status:** Draft
 - **Author(s):** @jiyas
 - **Created:** 2026-10-22
-- **Updated:** 2026-10-22
+- **Updated:** 2026-11-14
 - **Affects:** cmugpt-agent, cmugpt-surface, and future AI Team apps that call the platform
 
 ## Overview
@@ -67,7 +67,7 @@ flowchart LR
 | Component | Responsibility | RFC | Address |
 |---|---|---|---|
 | Gateway | Checks app keys, applies per-app and per-worker limits, routes to the least-busy worker, retries failures, records usage | 0004 | `http://llm-gpu:4000/v1` (tailnet) |
-| `sl-code` workers | Serve the coding model, one copy on each of the three RTX 3080s | 0002, 0003 | `llm-gpu:8000`, `:8001`, `:8002` |
+| `sl-code` workers | Serve the coding model, one copy with two RTX 3080s, one copy with one RTX 3080 | 0002, 0003 | `llm-gpu:8000`, `:8001` |
 | `sl-chat` workers | Serve the light-app model on the two RTX 2080 Ti slices | 0002, 0003 | `llm-vgpu:8000`, `:8001` |
 | Evals | Quality and speed tests that decide models and limits | 0005 | — |
 
