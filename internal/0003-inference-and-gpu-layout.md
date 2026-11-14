@@ -11,7 +11,7 @@
 Every GPU runs one vLLM worker in a container. We hold the worker list (which model runs on which GPU, with what settings); OCC applies it to the VMs, which it configures and manages.
 
 The layout:
-- all three RTX 3080s sit in one VM and serve `sl-code`, one model copy per card;
+- all three RTX 3080s sit in one VM and serve `sl-code`, distributed across two workers;
 - the two RTX 2080 Ti slices serve `sl-chat` for Bark and the other light apps (minus a small dev slice).
 
 Model files live on each VM's local disk.
@@ -25,9 +25,9 @@ The models from RFC 0002 need something to run them, on GPUs that OCC provides a
 
 ## Goals
 
-- One worker per GPU (or vGPU slice), each with an OpenAI-compatible API, `/health` and `/metrics` (the gateway-to-worker contract in RFC 0001).
+- Two workers per model, with one worker using 2 3080s, each with an OpenAI-compatible API, `/health` and `/metrics` (the gateway-to-worker contract in RFC 0001).
 - Everything about workers defined in one worker list. The same list feeds the gateway (RFC 0004) and monitoring.
-- Adding a GPU means one entry in the worker list, which OCC then deploys.
+- Transferability to a RTX 3090 or other, if deployed by OCC
 - A restarted worker is serving again within a minute.
 
 ## Non-Goals
@@ -43,9 +43,8 @@ The models from RFC 0002 need something to run them, on GPUs that OCC provides a
 ```mermaid
 flowchart LR
     subgraph gpu["llm-gpu VM (3× RTX 3080, whole cards)"]
-        c0["GPU 0<br/>sl-code :8000"]
-        c1["GPU 1<br/>sl-code :8001"]
-        c2["GPU 2<br/>sl-code :8002"]
+        c0["GPU 0, GPU 1<br/>sl-code :8000"]
+        c1["GPU 2<br/>sl-code :8001"]
     end
     subgraph vgpu["llm-vgpu VM (2× RTX 2080 Ti slices)"]
         s0["slice 0<br/>sl-chat :8000"]
@@ -57,8 +56,9 @@ flowchart LR
 ```
 
 - **The 3080 VM** needs the normal NVIDIA driver, and **the 2080 Ti and dev VMs** need NVIDIA's guest driver for vGPU. OCC installs both as part of the VM configuration.
-- **Trade-off we accept:** with all three 3080s in one VM, restarting that VM takes down the whole coding pool at once. In return there's one system to manage.
-- **Failed requests move to another card.** If a request fails or times out on one `sl-code` worker, the gateway retries it on another card (RFC 0004). That's why each card runs its own copy of the model.
+- **Trade-offs we accept:** with all three 3080s in one VM, restarting that VM takes down the whole coding pool at once. In return there's one system to manage.
+- **Tensor parallelism**: We put two 3080s on one worker but risk a significant loss in speed if that worker goes down. This could be waved if OCC gives us 3090s.
+- **Failed requests move to another card.** If a request fails or times out on one `sl-code` worker, the gateway retries it on another card (RFC 0004).
 
 ### Why this split
 
@@ -68,7 +68,7 @@ flowchart LR
 | `sl-chat` | 2× RTX 2080 Ti slices | Bark and the other light apps send short requests to a ~9B model, which the slower cards handle well |
 | Dev | A small slice of one 2080 Ti | The dev environment (RFC 0001): changes run here before production |
 
-**If light-app traffic outgrows the slices** (for example a burst of new users when Bark is released), move one 3080 to `sl-chat` temporarily. It's one change to the worker list: GPU 2's entry goes from `sl-code` to `sl-chat`. The gateway picks it up automatically.
+**If light-app traffic outgrows the slices** (for example a burst of new users when Bark is released), move the worker with one 3080 to `sl-chat` temporarily. It's one change to the worker list: GPU 2's entry goes from `sl-code` to `sl-chat`. The gateway picks it up automatically.
 
 ### Worker list
 
@@ -85,9 +85,8 @@ The file format is agreed with OCC. Whatever the format, the list carries the fo
 
 | VM | GPU | Model | Port | Max parallel requests |
 | --- | --- | --- | --- | --- |
-| `llm-gpu` | RTX 3080 #0 (by UUID) | `sl-code` | 8000 | 4 |
-| `llm-gpu` | RTX 3080 #1 (by UUID) | `sl-code` | 8001 | 4 |
-| `llm-gpu` | RTX 3080 #2 (by UUID) | `sl-code` | 8002 | 4 |
+| `llm-gpu` | RTX 3080 #0, 1 (by UUID) | `sl-code` | 8000 | 4+ |
+| `llm-gpu` | RTX 3080 #2 (by UUID) | `sl-code` | 8001 | 4 |
 | `llm-vgpu` | 2080 Ti slice 0 | `sl-chat` | 8000 | 16 |
 | `llm-vgpu` | 2080 Ti slice 1 | `sl-chat` | 8001 | 16 |
 | dev | Dev slice (part of one 2080 Ti) | `sl-chat` | 8000 | Low, for testing |
@@ -132,7 +131,7 @@ Each entry becomes one container, however OCC chooses to run it. Every worker ne
 - **A shared Ceph volume or our own S3 mirror for models.** Either avoids downloading again when a VM is rebuilt, at the cost of more setup. Revisit if rebuilds become frequent.
 - **One VM per 3080.** It's more isolated, but means three systems to manage.
 - **Keeping one 3080 for `sl-chat` at launch.** It would protect Bark against a burst of new users at release, but it takes a third of the coding capacity. It's kept as the fallback described in Why this split, rather than the default.
-- **One copy of the coding model split across two cards.** It gives more room for long contexts, but if either card fails, coding is down, and there's no other card to retry on.
+- **One `sl-code` worker for each card**. It is less risky, but is overall less powerful with shorter contexts.
 
 ## Open Questions
 
